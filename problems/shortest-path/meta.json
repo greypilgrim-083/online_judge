@@ -1,0 +1,13 @@
+{
+  "slug": "shortest-path",
+  "title": "Shortest Path in Weighted Graph",
+  "difficulty": "HARD",
+  "time_limit_ms": 2000,
+  "memory_limit_mb": 256,
+  "statement_md": "You are given a directed weighted graph with `N` vertices (`1` to `N`) and `M` edges with non-negative weights.\n\nFind the minimum distance from vertex `1` to vertex `N`. If vertex `N` is unreachable from `1`, print `-1`.\n\n### Input Format\n- Line 1: Two integers `N` and `M`\n- Next `M` lines: `u v w` denoting a directed edge `u -> v` with weight `w`.\n\n### Output Format\n- A single integer: shortest path distance from `1` to `N`, or `-1`.\n\n### Constraints\n- `1 <= N <= 50,000`\n- `0 <= M <= 100,000`\n- `0 <= w <= 10^9`",
+  "sample_inputs": [
+    "4 5\n1 2 4\n1 3 1\n3 2 2\n2 4 1\n3 4 5\n",
+    "3 1\n1 2 10\n"
+  ],
+  "gen_count": 10
+}

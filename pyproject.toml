@@ -1,0 +1,19 @@
+[project]
+name = "online-judge"
+version = "0.1.0"
+description = "System-design-heavy Online Judge with CP guarantees, Outbox, Redis Streams, SSE, and Docker Sandboxing"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "asyncpg>=0.30.0",
+    "redis>=5.2.0",
+    "pydantic>=2.10.0",
+    "pydantic-settings>=2.6.0",
+    "boto3>=1.35.0",
+    "python-dotenv>=1.0.1",
+    "httpx>=0.28.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]

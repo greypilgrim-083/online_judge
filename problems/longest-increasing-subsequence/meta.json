@@ -1,0 +1,13 @@
+{
+  "slug": "longest-increasing-subsequence",
+  "title": "Longest Increasing Subsequence",
+  "difficulty": "MEDIUM",
+  "time_limit_ms": 2000,
+  "memory_limit_mb": 256,
+  "statement_md": "Given an integer `N` and an integer array `A`, return the length of the longest **strictly increasing** subsequence.\n\nAn `O(N log N)` solution is required for the largest test cases.\n\n### Input Format\n- Line 1: Integer `N`\n- Line 2: `N` space-separated integers `A[0] ... A[N-1]`\n\n### Output Format\n- Print a single integer: the length of the LIS.\n\n### Constraints\n- `1 <= N <= 50,000`\n- `-10^9 <= A[i] <= 10^9`",
+  "sample_inputs": [
+    "8\n10 9 2 5 3 7 101 18\n",
+    "6\n7 7 7 7 7 7\n"
+  ],
+  "gen_count": 10
+}

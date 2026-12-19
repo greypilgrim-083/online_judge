@@ -1,0 +1,13 @@
+{
+  "slug": "two-sum",
+  "title": "Two Sum",
+  "difficulty": "EASY",
+  "time_limit_ms": 2000,
+  "memory_limit_mb": 256,
+  "statement_md": "Given an integer `N`, a target integer `T`, and an array `A` of `N` integers, find two **distinct** 0-based indices `i` and `j` (`i < j`) such that `A[i] + A[j] == T`.\n\nIt is guaranteed that **exactly one** valid pair exists.\n\n### Input Format\n- Line 1: Two integers `N` and `T`\n- Line 2: `N` space-separated integers `A[0] ... A[N-1]`\n\n### Output Format\n- Print `i j` (0-based, `i < j`).\n\n### Constraints\n- `2 <= N <= 50,000`\n- `-10^9 <= A[i], T <= 10^9`",
+  "sample_inputs": [
+    "4 9\n2 7 11 15\n",
+    "3 6\n3 2 4\n"
+  ],
+  "gen_count": 10
+}
