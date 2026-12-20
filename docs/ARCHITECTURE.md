@@ -17,14 +17,14 @@
    - **Write #2 (`commit_verdict`)**: Single fenced ACID transaction updates `submissions` (`COMPLETED`), `user_daily_activity`, `user_problem_status`, and `verdict_cache`.
 3. **Dual Redis Topology (Eviction Isolation)** ([docker-compose.yml](../docker-compose.yml)):
    - **`redis` (`:6379`, `--appendonly yes --maxmemory-policy noeviction`)**: Distributed locks (`active_sub`, `run_lock`), L1 idempotency (`idem`), durable Streams (`stream:submissions`, `stream:run`), and Pub/Sub (`sub:{id}`, `run:{id}`). Never silently evicts queued jobs or active locks.
-   - **`redis-cache` (`:6380`, `--maxmemory 256mb --maxmemory-policy allkeys-lru`)**: L1 hot verdict cache (`verdict:...`). Safe to evict cold verdicts because Postgres `verdict_cache` (L2) backs it.
+   - **`redis-cache` (`:6380`, `--maxmemory 256mb --maxmemory-policy allkeys-lru`)**: L1 hot verdict cache (`verdict:...`) and `/run` cache (`run_cache:...`). Cold `verdict:...` entries fall back to Postgres `verdict_cache` (L2), while `run_cache:...` entries stay hot until evicted by `allkeys-lru`.
 4. **Read-Through Cache Warming Rule**:
    - Whenever Postgres handles something Redis should have known, it repopulates Redis immediately:
      - L2 `idempotency_keys` hit → warms `idem:{user_id}:{key}` in `:6379` (`ex=86400`).
      - L2 `verdict_cache` hit → warms `verdict:{prob}:{ver}:{lang}:{hash}` in `:6380` (`ex=86400`).
      - `uniq_active_submission_per_user` violation → refreshes `active_sub:{user_id}` in `:6379` (`ex=30`) so follow-up spam stops at Redis.
 5. **Ephemeral Fast-Lane for `/run`**:
-   - Zero Postgres writes; `POST /run` pushes directly to `stream:run` (polled ahead of `stream:submissions`), executes custom/sample inputs + the author's reference solution (`problem_solutions`), and publishes results to Redis (`run:{run_id}` + `run_res:{run_id}`).
+   - Zero Postgres writes; `POST /run` checks `redis-cache` (`run_cache:{hash}`) first and on miss pushes directly to `stream:run` (polled ahead of `stream:submissions`), executes custom/sample inputs + the author's reference solution (`problem_solutions`), caches the result in `redis-cache` (`allkeys-lru`), and publishes results to Redis (`run:{run_id}` + `run_res:{run_id}`).
 
 ### 1.2 System Topology
 
@@ -386,6 +386,7 @@ flowchart LR
 | `sub:{submission_id}` | `redis` (`:6379`) | `PUBSUB` | Ephemeral | `PUBLISH`, `SUBSCRIBE`, `UNSUBSCRIBE` | Live `COMPILING`, `TEST i/N`, `cases`, `COMPLETED` |
 | `run:{run_id}` | `redis` (`:6379`) | `PUBSUB` | Ephemeral | `PUBLISH`, `SUBSCRIBE`, `UNSUBSCRIBE` | Live `/run` stages & final result |
 | `verdict:{prob}:{ver}:{lang}:{h}` | `redis-cache` (`:6380`) | `STRING` (JSON) | `86400s` (LRU) | `GET`, `SET ... EX 86400` | L1 hot verdict cache |
+| `run_cache:{h}` | `redis-cache` (`:6380`) | `STRING` (JSON) | No TTL (`allkeys-lru`) | `GET`, `SET` | L1 dry-run result cache (`problem_id`, `language`, `source_code`, limits, `cases`, `ref_solution`) |
 
 ---
 
@@ -496,12 +497,15 @@ flowchart LR
 #### Flow 6: `POST /run` Fast-Lane ([src/api.py](../src/api.py), [src/worker.py](../src/worker.py), [src/sandbox.py](../src/sandbox.py))
 1. `redis.set(f"run_lock:{user_id}", "1", nx=True, ex=30)` (`429` if locked).
 2. Read-only Postgres `SELECT` joins `problems`, `problem_testcases` (`sample_cases`), and `LATERAL (SELECT language, source_code FROM problem_solutions WHERE problem_id=p.id ORDER BY (language = $2) DESC LIMIT 1)`.
-3. Builds `cases` from `body.custom_cases` → `body.custom_input` → `sample_cases`, generates `run_id = uuid4()`, pushes `XADD stream:run {"payload": json.dumps(job)}` (`DEL run_lock:{user_id}` on error).
-4. Worker (`handle_run` → `judge_run`):
+3. Builds `cases` from `body.custom_cases` → `body.custom_input` → `sample_cases`, computes `run_cache:{sha256}` over `(problem_id, language, source_code, time_limit_ms, memory_limit_mb, cases, ref_solution)`, and generates `run_id = uuid4()`.
+4. **On `redis_cache` hit**: writes `run_res:{run_id}` (`ex=60`), releases `run_lock:{user_id}`, and returns `{"run_id": run_id, "cached": True}` (0 worker/sandbox work).
+5. **On `redis_cache` miss**: pushes `XADD stream:run {"payload": json.dumps(job)}` (`DEL run_lock:{user_id}` on error) and returns `{"run_id": run_id, "cached": False}`.
+6. Worker (`handle_run` → `judge_run`):
    - `_run_cases` executes user code across all cases (publishing `COMPILING` / `TEST i/N` to `run:{run_id}`).
    - On `CE`: returns `CE` immediately.
    - Otherwise, if `ref_solution` exists and any case lacks `expected`, runs `_run_cases` on `ref_solution` (`redis=None`) to fill `expected`.
    - Compares `_normalize(stdout)` vs `_normalize(expected)` → `AC` / `WA` per case, attaches `input[:2000]`.
+   - If `verdict != 'IE'`, writes `redis_cache.set(cache_key, payload)` (no TTL; `allkeys-lru` evicts cold keys at 256 MB).
    - `redis.set(f"run_res:{run_id}", payload, ex=60)`, `redis.publish(f"run:{run_id}", payload)`, `redis.delete(f"run_lock:{user_id}")`, `redis.xack("stream:run", GROUP, msg_id)`.
 
 #### Flow 7: Read Endpoints ([src/api.py](../src/api.py))

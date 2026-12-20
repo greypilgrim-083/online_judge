@@ -147,9 +147,33 @@ async def submit_code(
     return {"submission_id": str(sub_id), "replayed": replayed}
 
 
+def _make_run_hash(
+    problem_id: UUID,
+    language: str,
+    source_code: str,
+    time_limit_ms: int,
+    memory_limit_mb: int,
+    cases: list[dict],
+    ref_solution: dict | None,
+) -> str:
+    payload = json.dumps(
+        {
+            "problem_id": str(problem_id),
+            "language": language,
+            "source_code": source_code,
+            "time_limit_ms": time_limit_ms,
+            "memory_limit_mb": memory_limit_mb,
+            "cases": cases,
+            "ref_solution": ref_solution,
+        },
+        sort_keys=True,
+    )
+    return hashlib.sha256(payload.encode()).hexdigest()
+
+
 @app.post("/run", status_code=202)
 async def run_code(body: RunPayload, user_id: UUID = Depends(current_user)):
-    """Dry-run code against custom_input or sample cases (no DB writes)."""
+    """Dry-run code against custom_input or sample cases (no DB writes; L1 cached)."""
     if not await app.state.redis.set(f"run_lock:{user_id}", "1", nx=True, ex=30):
         raise HTTPException(status_code=429, detail="Run already in progress")
     try:
@@ -178,14 +202,21 @@ async def run_code(body: RunPayload, user_id: UUID = Depends(current_user)):
             cases = json.loads(raw) if isinstance(raw, str) else (raw or [{"input": ""}])
         from uuid import uuid4
         run_id = str(uuid4())
+        ref_sol = {"language": row["ref_lang"], "source_code": row["ref_code"]} if row["ref_code"] else None
+        cache_key = f"run_cache:{_make_run_hash(body.problem_id, body.language, body.source_code, row['time_limit_ms'], row['memory_limit_mb'], cases, ref_sol)}"
+        if cached := await app.state.redis_cache.get(cache_key):
+            await app.state.redis.set(f"run_res:{run_id}", cached, ex=60)
+            await app.state.redis.delete(f"run_lock:{user_id}")
+            return {"run_id": run_id, "cached": True}
+
         job = {
             "run_id": run_id, "user_id": str(user_id), "language": body.language,
             "source_code": body.source_code, "time_limit_ms": row["time_limit_ms"],
             "memory_limit_mb": row["memory_limit_mb"], "cases": cases,
-            "ref_solution": {"language": row["ref_lang"], "source_code": row["ref_code"]} if row["ref_code"] else None,
+            "ref_solution": ref_sol, "cache_key": cache_key,
         }
         await app.state.redis.xadd("stream:run", {"payload": json.dumps(job)})
-        return {"run_id": run_id}
+        return {"run_id": run_id, "cached": False}
     except Exception:
         await app.state.redis.delete(f"run_lock:{user_id}")
         raise

@@ -21,12 +21,12 @@ A consistency-first (CP-leaning) Online Judge built with **FastAPI**, **PostgreS
    - **Write #2 (`commit_verdict`)**: Single fenced ACID transaction updates `submissions` (`COMPLETED`), `user_daily_activity`, `user_problem_status`, and `verdict_cache`.
 3. **Dual Redis Topology (Eviction Isolation)** ([docker-compose.yml](docker-compose.yml))
    - **`redis` (`:6379`, `--appendonly yes --maxmemory-policy noeviction`)**: Distributed locks (`active_sub`, `run_lock`), L1 idempotency (`idem`), durable Streams (`stream:submissions`, `stream:run`), and Pub/Sub (`sub:{id}`, `run:{id}`).
-   - **`redis-cache` (`:6380`, `--maxmemory 256mb --maxmemory-policy allkeys-lru`)**: L1 hot verdict cache (`verdict:...`), backed by Postgres `verdict_cache` (L2) on eviction.
+   - **`redis-cache` (`:6380`, `--maxmemory 256mb --maxmemory-policy allkeys-lru`)**: L1 hot cache for verdicts (`verdict:...`) and dry runs (`run_cache:...`).
 4. **Transactional Outbox + Priority Consumer**
    - [src/relay.py](src/relay.py) polls `outbox_events` (`FOR UPDATE SKIP LOCKED`) and publishes to `stream:submissions`.
    - [src/worker.py](src/worker.py) polls `stream:run` ahead of `stream:submissions`, reclaims stale jobs after 60s via `XAUTOCLAIM`, and executes code via [src/sandbox.py](src/sandbox.py) using local disk-cached MinIO testcase tarballs.
 5. **Ephemeral Fast-Lane for Dry Runs (`POST /run`)**
-   - Zero Postgres writes: pushes directly to `stream:run`, evaluates sample or custom inputs against the author's reference solution (`problem_solutions`), and streams results back via SSE.
+   - Zero Postgres writes: checks `redis-cache` (`run_cache:{sha256}`) first; on miss, pushes directly to `stream:run`, evaluates sample or custom inputs against `problem_solutions`, caches the result in `redis-cache` (`allkeys-lru`), and streams results via SSE.
 
 *(Sequence diagrams: [Submission Lifecycle](docs/diagrams/02-seq-submissions.svg) · [Dry-Run Fast-Lane](docs/diagrams/03-seq-run.svg))*
 
@@ -67,6 +67,7 @@ A consistency-first (CP-leaning) Online Judge built with **FastAPI**, **PostgreS
 | `stream:submissions`, `stream:run` | `:6379` | Durable (`noeviction`) | Consumer group (`judge-workers`) job queues |
 | `sub:{id}`, `run:{id}` | `:6379` | Pub/Sub | Live `COMPILING`, `TEST i/N`, and final verdict events |
 | `verdict:{prob}:{ver}:{lang}:{hash}` | `:6380` | `EX 86400` (`allkeys-lru`) | L1 hot verdict cache |
+| `run_cache:{hash}` | `:6380` | No TTL (`allkeys-lru`) | L1 `/run` result cache (evicted by LRU at 256 MB) |
 
 ### Project Structure
 

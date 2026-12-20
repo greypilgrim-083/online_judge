@@ -73,13 +73,17 @@ async def handle_message(
     await redis.xack(STREAM, GROUP, msg_id)
 
 
-async def handle_run(msg_id: str, fields: dict, redis: aioredis.Redis, run_fn) -> None:
+async def handle_run(
+    msg_id: str, fields: dict, redis: aioredis.Redis, redis_cache: aioredis.Redis, run_fn
+) -> None:
     job = json.loads(fields["payload"])
     try:
         res = await run_fn(job, redis)
     except Exception as exc:
         res = {"status": "COMPLETED", "verdict": "IE", "error": str(exc)[:500]}
     payload = json.dumps(res)
+    if res.get("verdict") != "IE" and (cache_key := job.get("cache_key")):
+        await redis_cache.set(cache_key, payload)
     await redis.set(f"run_res:{job['run_id']}", payload, ex=60)
     await redis.publish(f"run:{job['run_id']}", payload)
     await redis.delete(f"run_lock:{job['user_id']}")
@@ -102,7 +106,7 @@ async def run_worker(judge_fn, run_fn=None) -> None:
             if run_fn:
                 for _, entries in await redis.xreadgroup(GROUP, consumer, {RUN_STREAM: ">"}, count=1):
                     for msg_id, fields in entries:
-                        await handle_run(msg_id, fields, redis, run_fn)
+                        await handle_run(msg_id, fields, redis, redis_cache, run_fn)
             _, reclaimed, _ = await redis.xautoclaim(STREAM, GROUP, consumer, min_idle_time=60_000, start_id="0-0", count=1)
             for msg_id, fields in reclaimed:
                 await handle_message(msg_id, fields, pool, redis, redis_cache, judge_fn)
