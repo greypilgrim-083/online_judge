@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Activity, Code2, LogOut, Shield, User, X, Zap } from "lucide-react";
-import { streamSSE, TEMPLATES } from "./api";
+import { makeUuid, streamSSE, TEMPLATES } from "./api";
 import Toast from "./components/Toast";
 import AdminPage from "./pages/AdminPage";
 import ProblemsPage from "./pages/ProblemsPage";
@@ -194,7 +194,7 @@ export default function App() {
     try {
       const r = await fetch("/submissions", {
         method: "POST",
-        headers: apiHeaders({ "Idempotency-Key": crypto.randomUUID() }),
+        headers: apiHeaders({ "Idempotency-Key": makeUuid() }),
         body: JSON.stringify({ problem_id: problem.id, language: lang, source_code: code }),
       });
       const data = await r.json();
